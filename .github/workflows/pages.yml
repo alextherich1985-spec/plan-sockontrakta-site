@@ -1,0 +1,48 @@
+name: Build and deploy static site to gh-pages
+on:
+  push:
+    branches: ["main"]
+  workflow_dispatch:
+permissions:
+  contents: write
+concurrency:
+  group: "gh-pages-deploy"
+  cancel-in-progress: false
+jobs:
+  deploy:
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout main
+        uses: actions/checkout@v4
+      - name: Assemble _site and decode base64 images
+        run: |
+          rm -rf /tmp/_site
+          mkdir -p /tmp/_site
+          shopt -s dotglob nullglob
+          for item in *; do
+            case "$item" in
+              .git|.github|_b64|README.md) continue ;;
+            esac
+            cp -a "$item" /tmp/_site/
+          done
+          if [ -d _b64 ]; then
+            while IFS= read -r -d '' f; do
+              rel="${f#_b64/}"
+              out="/tmp/_site/${rel%.b64}"
+              mkdir -p "$(dirname "$out")"
+              base64 -d "$f" > "$out"
+              echo "Decoded $f -> $out ($(wc -c < "$out") bytes)"
+            done < <(find _b64 -type f -name '*.b64' -print0)
+          fi
+          ls -la /tmp/_site
+      - name: Push _site to gh-pages branch
+        run: |
+          git config user.name "github-actions[bot]"
+          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+          git checkout --orphan gh-pages-tmp
+          git rm -rf . >/dev/null 2>&1 || true
+          shopt -s dotglob nullglob
+          cp -a /tmp/_site/* .
+          git add -A
+          git commit -m "Deploy static site with decoded images"
+          git push -f origin gh-pages-tmp:gh-pages
